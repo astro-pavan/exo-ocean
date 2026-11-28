@@ -21,9 +21,12 @@ try:  # cartopy (ocean-venv) is only needed for the orthographic globe
 except ImportError:
     ccrs = CartopyAxes = None
 
+import cmasher as cmr
+
 TERMINATOR_STYLE = dict(color='0.3', linestyle='--', linewidth=0.8)  # day-night boundary at lon = ±90° (substellar at lon = lat = 0)
 SUBSTELLAR_STYLE = dict(marker='*', markersize=14, color='gold', mec='k', zorder=5, clip_on=False)
 ARROW_STYLE = dict(width=0.0025, headwidth=4, color='k')
+STRESS_COLOUR = 'tab:red'  # wind-stress arrows drawn over the ocean flow
 SECTION_LINE_STYLE = dict(color='black', linewidth=1.5)
 DAY_NIGHT_LABELS = ((-135, 'Nightside'), (-45, 'Dayside'), (0, 'Substellar'), (45, 'Dayside'), (135, 'Nightside'))
 
@@ -67,28 +70,29 @@ def _pixel_speed(ax, x, y, u, v, h=1e-6):
     return np.linalg.norm(dx * u[..., None] + dy * v[..., None], axis=-1)
 
 
-def _arrow_key(ax, length, label):
-    """Reference arrow `length` pixels long with its label, at the bottom-right of the axes."""
-    x, y = (0.86, -0.12) if ax.name == 'rectilinear' else (0.86, 0.02)  # curved axes leave this corner empty
+def _arrow_key(ax, length, label, color='k', key_x=0.86):
+    """Reference arrow `length` pixels long with its label, at the bottom of the axes (key_x: axes fraction of its tail)."""
+    x, y = (key_x, -0.12) if ax.name == 'rectilinear' else (key_x, 0.02)  # curved axes leave the bottom corners empty
     frac = length / ax.bbox.width
     ax.autoscale(False)  # the key lives in axes coordinates and must not stretch the data limits
     # plain matplotlib quiver: cartopy's would try to reproject the key
     Axes.quiver(ax, x, y, frac, 0, transform=ax.transAxes, scale_units='width', scale=1, pivot='tail',
-                clip_on=False, **ARROW_STYLE)
-    ax.text(x - 0.01, y, label, transform=ax.transAxes, ha='right', va='center')
+                clip_on=False, **(ARROW_STYLE | dict(color=color)))
+    ax.text(x - 0.01, y, label, transform=ax.transAxes, ha='right', va='center', color=color)
 
 
 def _round_1sf(x):
     return float(f'{x:.1g}')
 
 
-def _draw_arrows(ax, xq, yq, uq, vq, sq, thin=True, spacing=None, ref_speed=None):
+def _draw_arrows(ax, xq, yq, uq, vq, sq, thin=True, spacing=None, ref_speed=None, units='m/s', color='k', key_x=0.86, key=True):
     """
     Arrows at the rows of points (xq, yq) (NaN = hidden) along (uq, vq), length ∝ physical speed sq, plus a key.
 
     thin      : drop arrows from rows squeezed on screen; False when the rows are already thinned.
     spacing   : arrow spacing in data units of isotropic axes (e.g. the globe); None measures it on screen.
     ref_speed : speed (m/s) drawn one spacing long; None uses a round value near the 95th percentile.
+    units, color, key_x : key label units, arrow colour and key position, e.g. for wind stress over the flow.
     """
     ax.figure.draw_without_rendering()  # settle the layout so the axes' pixel size is final
     pixels = _to_pixels(ax, xq, yq)
@@ -112,19 +116,22 @@ def _draw_arrows(ax, xq, yq, uq, vq, sq, thin=True, spacing=None, ref_speed=None
     pixels = _pixel_speed(ax, xq, yq, uq, vq)
     scale = np.divide(spacing * sq / ref, pixels, out=np.zeros_like(pixels), where=pixels > 0)
 
-    ax.quiver(xq, yq, uq * scale, vq * scale, angles='xy', scale_units='xy', scale=1, pivot='mid', **ARROW_STYLE)
-    _arrow_key(ax, spacing, f'{ref:g} m/s')
+    ax.quiver(xq, yq, uq * scale, vq * scale, angles='xy', scale_units='xy', scale=1, pivot='mid', **(ARROW_STYLE | dict(color=color)))
+    if key:
+        _arrow_key(ax, spacing, f'{ref:g} {units}', color, key_x)
 
 
-def _quiver(ax, x, y, u, v, speed, n_arrows, ref_speed=None):
-    # arrows on an even n_arrows grid of the axes' data coordinates
+def _quiver(ax, x, y, u, v, speed, n_arrows, ref_speed=None, shift=False, **arrow_kw):
+    # arrows on an even n_arrows grid of the axes' data coordinates; shift moves them half a cell in x (one fewer column)
     xq, yq = (_cell_centres(a, n) for a, n in zip((x, y), n_arrows))
+    if shift:
+        xq = 0.5 * (xq[1:] + xq[:-1])
     uq, vq, sq = (_interp(x, y, f, xq, yq) for f in (u, v, speed))
-    _draw_arrows(ax, *np.meshgrid(xq, yq), uq, vq, sq, ref_speed=ref_speed)
+    _draw_arrows(ax, *np.meshgrid(xq, yq), uq, vq, sq, ref_speed=ref_speed, **arrow_kw)
 
 
 def plot_flow(ax, x, y, u, v, speed, background, label, style='stream', cmap='Blues', norm=None, extend='neither',
-              n_arrows=(36, 16), density=1.5, cax=None, arrows=None, ref_speed=None):
+              n_arrows=(36, 16), density=1.5, cax=None, arrows=None, ref_speed=None, units='m/s', colorbar=True, arrow_key=True):
     """
     Colour `background` on the (y, x) grid and overlay the flow (u, v) as streamlines or arrows.
 
@@ -135,18 +142,21 @@ def plot_flow(ax, x, y, u, v, speed, background, label, style='stream', cmap='Bl
     cax      : axes to draw a horizontal colorbar in; None puts a vertical one beside ax.
     arrows   : _draw_arrows arguments for precomputed quiver rows, e.g. on a lon/lat graticule.
     ref_speed: quiver speed (m/s) drawn one arrow spacing long; None picks one from the arrows shown.
+    units    : units of speed for the arrow key.
+    colorbar, arrow_key : False to leave them out, e.g. in multi-panel figures that share one scale.
     """
     mesh = ax.pcolormesh(x, y, background, cmap=cmap, norm=norm, shading='nearest')
     placement = dict(ax=ax, shrink=1 if ax.name == 'rectilinear' else 0.7) if cax is None else \
         dict(cax=cax, orientation='horizontal')
-    ax.figure.colorbar(mesh, label=label, extend=extend, **placement)
+    if colorbar:
+        ax.figure.colorbar(mesh, label=label, extend=extend, **placement)
     if style == 'stream':
         _streamplot(ax, x, y, u, v, density)
     elif style == 'quiver':
         if arrows is None:
-            _quiver(ax, x, y, u, v, speed, n_arrows, ref_speed)
+            _quiver(ax, x, y, u, v, speed, n_arrows, ref_speed, units=units, key=arrow_key)
         else:
-            _draw_arrows(ax, **arrows, ref_speed=ref_speed)
+            _draw_arrows(ax, **arrows, ref_speed=ref_speed, units=units, key=arrow_key)
     else:
         raise ValueError(f"style must be 'stream' or 'quiver', not {style!r}")
 
@@ -199,13 +209,13 @@ def _orthographic_regrid(proj, lon, lat, scalars, rates, n=400):
     return x, y, ux, uy, [_sample_lonlat(lon, lat, f, lon_t, lat_t) for f in scalars]
 
 
-def _graticule_arrows(proj, lon, lat, rates, speed, step):
-    """_draw_arrows arguments for arrows at lon/lat graticule points every `step` degrees, projected by `proj`."""
+def _graticule_arrows(proj, lon, lat, rates, speed, step, lon_offset=0):
+    """_draw_arrows arguments for arrows at lon/lat graticule points every `step` degrees (+ lon_offset), projected by `proj`."""
     lon_q, lat_q = np.meshgrid(np.arange(-180, 180, step), np.arange(-90 + step, 90, step))
     # even spacing on the sphere: keep every n-th arrow along a latitude, n ≈ 1/cos(lat) rounded to a power of 3
     # so the kept arrows stay on the meridians drawn every 3 steps
     stride = 3 ** np.round(np.log(1 / np.cos(np.radians(lat_q))) / np.log(3))
-    lon_q = np.where(np.round((lon_q + 180) / step) % stride == 0, lon_q, np.nan)
+    lon_q = np.where(np.round((lon_q + 180) / step) % stride == 0, lon_q + lon_offset, np.nan)
     dlon, dlat, sq = (_sample_lonlat(lon, lat, f, lon_q, lat_q) for f in (*rates, speed))
     xq, yq, uq, vq = _project_flow(proj, lon_q, lat_q, dlon, dlat)
     radius = np.ptp(proj.x_limits) / 2  # fixed spacing (arc length of one step) keeps arrows comparable between views
@@ -257,8 +267,16 @@ def _mark_day_night(ax, labels=True, substellar_y=None):
         ax.plot(0, substellar_y, **SUBSTELLAR_STYLE)
 
 
-def _colour_field(colour, u, v, w, T):
-    """Background field and its plot_flow styling for colour = 'u', 'v', 'w' or 'speed'."""
+FORCE_TERMS = ('Coriolis', 'Wind', 'Advection', 'Pressure')    # layer momentum balance terms, plus 'Remainder'
+# e.g. 'coriolis_east'; 'ageostrophic' is −(Coriolis + pressure), the force the other terms leave once geostrophy is taken out
+FORCE_COLOURS = tuple(f'{term.lower()}_{c}' for term in (*FORCE_TERMS, 'Remainder', 'Ageostrophic') for c in ('east', 'north'))
+MAP_ONLY_COLOURS = ('q_east', *FORCE_COLOURS)    # horizontal_circulation only: they have no section counterpart
+COLOUR_MAPS = {'u': 'PiYG', 'v': 'RdBu_r', 'w': 'RdBu_r', 'speed': 'Blues', 'T': 'RdBu_r', 'q_east': 'PiYG', 'force': 'RdBu_r'} | \
+              {name: 'RdBu_r' for name in FORCE_COLOURS}    # background colour map per quantity
+
+
+def _colour_field(colour, u, v, w, T, extra=None):
+    """Background field and its plot_flow styling for colour = 'u', 'v', 'w', 'speed', 'T', or a map-only field in extra {name: (field, label)}."""
     fields = {
         'u': (u, 'Zonal velocity $u$ (m/s)'),
         'v': (v, 'Meridional velocity $v$ (m/s)'),
@@ -266,17 +284,18 @@ def _colour_field(colour, u, v, w, T):
         'speed': (np.hypot(u, v), 'Horizontal speed (m/s)'),
         'T': (T, 'Temperature (C)')
     }
+    fields |= extra or {}
     if colour not in fields:
-        raise ValueError(f"colour must be one of {list(fields)}, not {colour!r}")
+        raise ValueError(f"colour must be one of {list(fields)} or, on maps, {list(MAP_ONLY_COLOURS)}, not {colour!r}")
     field, label = fields[colour]
+    style = dict(background=field, label=label, cmap=COLOUR_MAPS[colour])
     # colour ranges come from the whole field, so a partial view (e.g. one side of the globe) keeps the same scale
     if colour == 'speed':
-        return dict(background=field, label=label, cmap='Blues', norm=Normalize(0, np.nanmax(field)))
+        return style | dict(norm=Normalize(0, np.nanmax(field)))
     if colour == 'T':
-        return dict(background=field, label=label, cmap='RdBu_r', norm=Normalize(np.nanmin(field), np.nanmax(field)))
+        return style | dict(norm=Normalize(np.nanmin(field), np.nanmax(field)))
     # clip at the 99th percentile so isolated grid-scale spikes (notably in w) don't wash out the scale
-    norm = CenteredNorm(halfrange=np.nanpercentile(np.abs(field), 99))
-    return dict(background=field, label=label, cmap='RdBu_r', norm=norm, extend='both')
+    return style | dict(norm=CenteredNorm(halfrange=np.nanpercentile(np.abs(field), 99)), extend='both')
 
 
 def _vertical_velocity(sim, passes):
@@ -384,7 +403,8 @@ def meridional_section(sim: SimulationData, lon=0, style='stream', polar=True, l
 
 
 def horizontal_circulation(sim: SimulationData, level=-1, style='stream', colour='speed', w_filter_passes=0,
-                           projection=None, centre=(0, 0), arrow_step=10, substellar=True, slot=None, **kwargs):
+                           projection=None, centre=(0, 0), arrow_step=10, substellar=True, slot=None, wind_stress=None,
+                           ref_stress=None, T_ref=0.0, layer_depth=50.0, **kwargs):
     """
     Latitude-longitude map of (u, v) at one depth level; colour and w_filter_passes as in equatorial_section.
 
@@ -394,12 +414,30 @@ def horizontal_circulation(sim: SimulationData, level=-1, style='stream', colour
     arrow_step : globe quiver arrows sit on the lon/lat graticule every arrow_step degrees (gridlines every 3 steps).
     substellar : mark the substellar point (lon = lat = 0).
     slot       : gridspec cell of an existing figure to draw in; None makes a new figure.
+    wind_stress: None; 'replace' to draw the wind stress (N/m², rebuilt from the run's parameters) instead of the flow;
+                 'overlay' to add it as STRESS_COLOUR arrows over the flow.
+    ref_stress : stress (N/m²) drawn one arrow spacing long; None picks one from the arrows shown.
+    colour     : also 'q_east', the full-depth eastward heat flux ρ₀ c_p ∫(T − T_ref) u dz (any level), with T_ref in °C; or a term of
+                 the momentum balance of the top layer_depth m in N/m² (any level), as in force_balance_maps: 'coriolis_east',
+                 'coriolis_north', 'wind_…', 'advection_…', 'pressure_…' (baroclinic + surface slope), 'remainder_…' or
+                 'ageostrophic_…' (−(Coriolis + pressure): what is left once the geostrophic balance is taken out).
     """
+    if wind_stress not in (None, 'replace', 'overlay'):
+        raise ValueError(f"wind_stress must be None, 'replace' or 'overlay', not {wind_stress!r}")
     u, v, w = sim.u[level], sim.v[level], _vertical_velocity(sim, w_filter_passes)[level]
     T = sim.T[level]
-    colour_kw = _colour_field(colour, u, v, w, T)
+    extra = {'q_east': (sim.column_eastward_heat_flux(T_ref) / 1e9, 'Depth-integrated eastward heat flux (GW/m)')} if colour == 'q_east' else \
+            _force_fields(sim, layer_depth) if colour in FORCE_COLOURS else None
+    colour_kw = _colour_field(colour, u, v, w, T, extra)
     speed = np.hypot(u, v)
     dlon_dt, dlat_dt = _zonal_rate(u, sim.lat[:, np.newaxis], sim.radius), np.degrees(v / sim.radius)
+    if wind_stress is not None:
+        tau_x, tau_y = sim.wind_stress()
+        # stress as pseudo-rates (°/s per N/m²): only their direction is used, the arrow length comes from |τ|
+        tau = (_zonal_rate(tau_x, sim.lat[:, np.newaxis], sim.radius), np.degrees(tau_y / sim.radius), np.hypot(tau_x, tau_y))
+        if wind_stress == 'replace':
+            dlon_dt, dlat_dt, speed = tau
+            kwargs |= dict(units='N/m²', ref_speed=ref_stress)
 
     if projection == 'orthographic':
         if ccrs is None:
@@ -411,6 +449,8 @@ def horizontal_circulation(sim: SimulationData, level=-1, style='stream', colour
         ax.gridlines(color='0.6', linewidth=0.4, xlocs=np.arange(-180, 180, grid_step),
                      ylocs=np.arange(-90, 91, grid_step))
         kwargs.setdefault('arrows', _graticule_arrows(proj, sim.lon, sim.lat, (dlon_dt, dlat_dt), speed, arrow_step))
+        if wind_stress == 'overlay':
+            stress_arrows = _graticule_arrows(proj, sim.lon, sim.lat, tau[:2], tau[2], arrow_step, lon_offset=arrow_step / 2)
         x, y, dx_dt, dy_dt, (colour_kw['background'], speed) = _orthographic_regrid(
             proj, sim.lon, sim.lat, (colour_kw['background'], speed), (dlon_dt, dlat_dt))
     else:
@@ -420,8 +460,164 @@ def horizontal_circulation(sim: SimulationData, level=-1, style='stream', colour
             ax.grid(color='0.6', linewidth=0.4)
         x, y, dx_dt, dy_dt = (to_axis(a) for a in (sim.lon, sim.lat, dlon_dt, dlat_dt))
 
-    plot_flow(ax, x, y, dx_dt, dy_dt, speed, style=style, **colour_kw, **kwargs)
+    plot_flow(ax, x, y, dx_dt, dy_dt, speed, style=style, **(colour_kw | kwargs))    # kwargs (e.g. norm) override the colour styling
+    if wind_stress == 'overlay':
+        stress_kw = dict(ref_speed=ref_stress, units='N/m²', color=STRESS_COLOUR,
+                         key_x=0.25 if ax.name == 'rectilinear' else 0.12)  # clear of the curved map's latitude labels
+        if projection == 'orthographic':
+            _draw_arrows(ax, **stress_arrows, **stress_kw)
+        else:
+            to_axis = np.radians if projection else np.asarray
+            _quiver(ax, x, y, *(to_axis(t) for t in tau[:2]), tau[2], kwargs.get('n_arrows', (36, 16)), shift=True, **stress_kw)
     _mark_day_night(ax, labels=False, substellar_y=0 if substellar else None)
+    return ax
+
+
+
+
+def _force_fields(sim, layer_depth):
+    """{'coriolis_east': (N/m² map, label), ...} of the layer balance from SimulationData.force_balance, cached on sim per layer_depth."""
+    cache = sim.__dict__.setdefault('_force_fields', {})    # rotating_globe asks once per frame
+    if layer_depth not in cache:
+        cor_e, cor_n, thermal_e, thermal_n, wind_e, wind_n, adv_e, adv_n, eta_e, eta_n = sim.force_balance(layer_depth)
+        terms = {'east': dict(zip(FORCE_TERMS, (cor_e, wind_e, adv_e, thermal_e + eta_e))),
+                 'north': dict(zip(FORCE_TERMS, (cor_n, wind_n, adv_n, thermal_n + eta_n)))}
+        fields = {}
+        for component, t in terms.items():
+            t['Remainder'] = -sum(t.values())
+            t['Ageostrophic'] = -(t['Coriolis'] + t['Pressure'])    # = wind + advection + remainder
+            for term, field in t.items():
+                fields[f'{term.lower()}_{component}'] = (field, f'{term} force, {component}ward, top {layer_depth:g} m (N/m²)')
+        cache[layer_depth] = fields
+    return cache[layer_depth]
+
+
+def force_balance_maps(sim: SimulationData, layer_depth=50.0, components=('east', 'north'), projection=None, remainder=True,
+                       max_lat=None, substellar=True, figsize=None):
+    """
+    Maps of the layer momentum balance from SimulationData.force_balance, as forces per unit area (N/m²) on the layer from the
+    surface to layer_depth (m): one row per component ('east', 'north'), one column per term. Pressure is the baroclinic
+    (thermal_force) plus the surface-slope (−g∇η) part; Remainder is −(sum of the terms): friction at layer_depth, viscosity
+    and time change. Each row shares one colour scale, clipped at the 99th percentile of its terms.
+
+    projection : None for flat lon-lat maps, or a matplotlib world-map projection ('mollweide', 'hammer', 'aitoff').
+    max_lat    : blank out latitudes beyond ±max_lat (°), e.g. 70 to hide the wall rows where the balance doesn't close.
+    """
+    fields = _force_fields(sim, layer_depth)
+    names = (*FORCE_TERMS, 'Remainder') if remainder else FORCE_TERMS
+    blank = np.abs(sim.lat)[:, None] > (np.inf if max_lat is None else max_lat)
+    terms = {c: {n: np.where(blank, np.nan, fields[f'{n.lower()}_{c}'][0]) for n in names} for c in components}
+
+    n_cols = len(FORCE_TERMS) + remainder
+    fig = plt.figure(figsize=figsize or (3.6 * n_cols, 2.4 * len(components) + 0.6), layout='constrained')
+    grid = fig.add_gridspec(len(components), n_cols)
+    to_axis = np.radians if projection else np.asarray    # world-map projections take (lon, lat) in radians
+    x, y = to_axis(sim.lon), to_axis(sim.lat)
+    for row, component in enumerate(components):
+        fields = terms[component]
+        norm = CenteredNorm(halfrange=np.nanpercentile(np.abs(np.stack(list(fields.values()))), 99))
+        for col, (name, field) in enumerate(fields.items()):
+            ax = fig.add_subplot(grid[row, col], projection=projection)
+            mesh = ax.pcolormesh(x, y, field, cmap=COLOUR_MAPS['force'], norm=norm, shading='nearest')
+            ax.set_title(f'{name}, {component}ward', fontsize=10, pad=6 if projection is None else 12)
+            if projection:
+                ax.grid(color='0.6', linewidth=0.4)
+                ax.set_xticklabels([])
+                ax.set_yticklabels([])
+            else:
+                ax.set(xticks=range(-180, 181, 90), yticks=range(-60, 61, 30))
+                ax.tick_params(labelbottom=row == len(components) - 1, labelleft=col == 0, labelsize=8)
+            _mark_day_night(ax, labels=False, substellar_y=0 if substellar else None)
+        fig.colorbar(mesh, ax=fig.axes[-n_cols:], label=f'{component.capitalize()}ward force (N/m²)', extend='both', shrink=0.9)
+    fig.suptitle(f'Momentum balance of the top {layer_depth:g} m')
+    return fig
+
+
+MOMENTUM_TERMS = {'wind': ('Wind stress', 'tab:blue', '-'), 'bottom_drag': ('Bottom drag', 'tab:brown', '-'), 'coriolis': ('Coriolis', 'tab:purple', '-'),
+                  'lateral_mean': ('Mean circulation', 'tab:green', '-'), 'lateral_stationary': ('Stationary eddies', 'tab:red', '-'),
+                  'lateral_transient': ('Transient eddies', 'tab:orange', '-'), 'vertical': ('Vertical transport at base', 'tab:cyan', '--'),
+                  'remainder': ('Remainder', '0.4', ':')}    # labels and styles of zonal_momentum_budget_profile
+
+
+def zonal_momentum_budget_profile(sim: SimulationData, layer_depth=None, band_width=4.0, max_lat=None, slot=None):
+    """
+    Zonal momentum budget of latitude bands band_width (°) wide, from SimulationData.zonal_momentum_budget, against latitude:
+    each term as an equivalent zonal stress (N/m², positive eastward) on the full depth or the top layer_depth m. Lateral advection is
+    split into mean circulation, stationary and transient eddies (Zeng & Yang 2021, ApJ 909, 141); the three vertical parts are summed.
+    Load several snapshots (time=slice(...)) for transient eddies.
+    """
+    edge = max_lat or float(np.floor(np.max(np.abs(sim.lat)) + abs(sim.lat[1] - sim.lat[0]) / 2))
+    edges = np.arange(-edge, edge + band_width / 2, band_width)
+    budget = sim.zonal_momentum_budget(edges, layer_depth)
+    budget['vertical'] = budget['vertical_mean'] + budget['vertical_stationary'] + budget['vertical_transient']
+    centres = 0.5 * (budget['lat_edges'][1:] + budget['lat_edges'][:-1])
+    layer = 'full depth' if layer_depth is None else f'top {budget["layer_depth"]:.0f} m'
+    ax = _axes('Zonal force (N/m²)', 'Latitude (°)', f'Zonal momentum budget, {layer}', figsize=(6, 7), slot=slot)
+    ax.axvline(0, color='k', linewidth=0.6)
+    for key, (label, colour, line) in MOMENTUM_TERMS.items():
+        if np.any(budget[key] != 0):
+            ax.plot(budget[key], centres, label=label, color=colour, linestyle=line)
+    ax.set_ylim(budget['lat_edges'][0], budget['lat_edges'][-1])
+    ax.grid(color='0.85', linewidth=0.5)
+    ax.legend(fontsize=8, ncols=2, loc='upper center', bbox_to_anchor=(0.5, -0.1))    # below the axes, clear of the profiles
+    return ax
+
+
+BOX_TERMS = {'wind': 'Wind stress', 'bottom_drag': 'Bottom drag', 'coriolis': 'Coriolis', 'pressure_slope': 'Pressure: surface slope',
+             'pressure_baroclinic': 'Pressure: baroclinic', 'advection_west': 'Advection in: west face', 'advection_east': 'Advection in: east face',
+             'advection_south': 'Advection in: south face', 'advection_north': 'Advection in: north face', 'advection_base': 'Advection in: base',
+             'remainder': 'Remainder'}    # bars of box_momentum_budget_bars, top to bottom
+
+
+def box_momentum_budget_bars(sim: SimulationData, boxes=None, layer_depth=None, slot=None):
+    """
+    Zonal momentum budget of lat-lon boxes from SimulationData.box_momentum_budget as horizontal bars, one colour per box: each term an
+    equivalent zonal stress (N/m², positive eastward) on the full depth or the top layer_depth m.
+    boxes : {label: (lon_range, lat_range)}; default the dayside and nightside between ±10° latitude. A lon_range runs eastward, so the
+            nightside is (90, -90).
+    """
+    boxes = boxes or {'Dayside, 10°S–10°N': ((-90, 90), (-10, 10)), 'Nightside, 10°S–10°N': ((90, -90), (-10, 10))}
+    budgets = {label: sim.box_momentum_budget(lon_range, lat_range, layer_depth) for label, (lon_range, lat_range) in boxes.items()}
+    keys = [k for k in BOX_TERMS if any(b[k] != 0 for b in budgets.values())]
+    layer = 'full depth' if layer_depth is None else f'top {next(iter(budgets.values()))["layer_depth"]:.0f} m'
+    ax = _axes('Zonal force (N/m²)', '', f'Zonal momentum budget, {layer}', figsize=(8, 0.45 * len(keys) * max(1, len(boxes) / 2) + 1.5), slot=slot)
+    height = 0.8 / len(budgets)
+    y = np.arange(len(keys))
+    for n, (label, budget) in enumerate(budgets.items()):
+        ax.barh(y - 0.4 + height * (n + 0.5), [budget[k] for k in keys], height=height, label=label)
+    ax.set_yticks(y, [BOX_TERMS[k] for k in keys])
+    ax.invert_yaxis()
+    ax.axvline(0, color='k', linewidth=0.6)
+    ax.grid(axis='x', color='0.85', linewidth=0.5)
+    ax.legend(fontsize=8)
+    return ax
+
+
+def meridional_mean_temperature(sim: SimulationData, level=-1, lat_range=(-90, 90), slot=None, **line_kw):
+    """
+    Temperature averaged over latitude (area-weighted, within lat_range in °) against longitude at one depth level
+    (default: the surface) as a line plot, with the terminators and day/night sides marked.
+
+    slot    : gridspec cell of an existing figure to draw in; None makes a new figure.
+    line_kw : passed to ax.plot (e.g. label, color), so several runs can share an axis.
+    """
+    dlat = np.radians(abs(sim.lat[1] - sim.lat[0]))
+    weight = np.sin(np.radians(sim.lat) + dlat / 2) - np.sin(np.radians(sim.lat) - dlat / 2)    # cell area ∝ Δ(sin φ)
+    weight = np.where((sim.lat >= lat_range[0]) & (sim.lat <= lat_range[1]), weight, 0)
+    T = sim.T[level]
+    valid = np.isfinite(T)
+    T_mean = np.sum(np.where(valid, T, 0) * weight[:, None], axis=0) / np.sum(valid * weight[:, None], axis=0)
+
+    depth = 'Surface' if level == -1 else f'{-sim.z[level]:.0f} m'
+    band = '' if tuple(lat_range) == (-90, 90) else f', {lat_range[0]}° to {lat_range[1]}°'
+    ax = _axes('Longitude (°)', 'Temperature (C)', None, figsize=(8, 4), slot=slot)
+    ax.set_title(f'{depth} temperature averaged over latitude{band}', pad=20)  # clear of the day/night labels
+    ax.plot(sim.lon, T_mean, **({'color': 'k'} | line_kw))
+    if 'label' in line_kw:
+        ax.legend()
+    ax.set_xlim(-180, 180)
+    ax.grid(color='0.85', linewidth=0.5)
+    _mark_day_night(ax)
     return ax
 
 
@@ -480,8 +676,12 @@ def rotating_globe(sim: SimulationData, path, lat=20, n_frames=72, fps=12, dpi=1
         raise ValueError(f"path must end in .gif or .mp4, not {path.suffix!r}")
     level = kwargs.get('level', -1)
     kwargs.setdefault('ref_speed', _round_1sf(np.nanpercentile(np.hypot(sim.u[level], sim.v[level]), 95)))
+    if kwargs.get('wind_stress'):
+        kwargs.setdefault('ref_stress', _round_1sf(np.nanpercentile(np.hypot(*sim.wind_stress()), 95)))
     if section:
         shared = {k: kwargs[k] for k in ('colour', 'w_filter_passes', 'substellar') if k in kwargs}
+        if shared.get('colour') in MAP_ONLY_COLOURS:  # a map-only field: the section keeps its default colour
+            del shared['colour']
         section_kw = {'style': style, **shared, **(section_kw or {})}
         section_kw = _fixed_section_scales(sim, section_kw.get('colour', 'u'), section_kw.get('w_filter_passes', 0)) | section_kw
     else:
@@ -500,13 +700,17 @@ def rotating_globe(sim: SimulationData, path, lat=20, n_frames=72, fps=12, dpi=1
 
 if __name__ == '__main__':
 
-    data = SimulationData('output/ocean/deepeq_P_10_dT_30.0_D_1.nc')
+    data = SimulationData('output/constkappa1km_Tday50_P3_wind2bar_kv1e-4.nc')
 
-    # horizontal_circulation(data, style='quiver', projection='mollweide', colour='T')
+    horizontal_circulation(data, style='quiver', projection='mollweide', colour='T')
+    horizontal_circulation(data, style='quiver', projection='mollweide', colour='wind_east')
+    # horizontal_circulation(data, style='quiver', projection='mollweide', colour='q_east')
     # equatorial_section(data, style='quiver', polar=True, colour='T')
     # meridional_section(data, style='quiver', colour='u', landscape=True)
-    # horizontal_circulation(data, style='quiver', projection='orthographic', colour='u', centre=(30, 60))
-    
-    rotating_globe(data, 'figures/globe2.mp4', section=True, colour='T', substellar=False, n_frames=240, fps=24) 
-    
+    # meridional_mean_temperature(data)
+    force_balance_maps(data)
+    # horizontal_circulation(data, style='quiver', projection='orthographic', colour='u', centre=(30, 60)))
+
     plt.show()
+    
+    # rotating_globe(data, 'figures/globe3.mp4', section=True, colour='T', substellar=False, n_frames=240, fps=24) 

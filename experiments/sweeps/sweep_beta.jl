@@ -15,9 +15,9 @@
 include(joinpath(@__DIR__, "..", "..", "src", "ocean", "tree_sweep.jl"))
 
 const DEPTH = 1000.0
-const ΔT = [1.0, 3.0, 5.0, 10.0, 30.0, 50.0]    # with T_night = 0 °C, T_day = ΔT
-const P_ROT = [3, 5, 10, 30, 50, 100]
-const KAPPA = [1e-5, 1e-4, 1e-3]
+const ΔT = [1.0, 2.0, 3.0, 5.0, 10.0, 20.0, 30.0, 50.0, 100.0]    # with T_night = 0 °C, T_day = ΔT
+const P_ROT = [2, 3, 5, 10, 20, 30, 50, 100, 200]
+const KAPPA = [1e-4]
 
 base = (; ocean_depth = DEPTH, T_night = 0.0, n_depth = 16, use_GPU = true, prandtl = 1, vertical_mixing = :catke, horizontal_mixing = :gm_redi,
         simulation_time = 10 * 365days)

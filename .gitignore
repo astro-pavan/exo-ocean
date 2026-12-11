@@ -4,8 +4,8 @@ output
 *.gif
 .claude
 docs/LLM/
-docs/derivations/*.jpg
 scripts/sync_logs.sh
+docs/tidal_locked_ocean_circulation_theory.md
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
@@ -234,5 +234,4 @@ env.sh
 LocalPreferences.toml
 logs/
 
-# Downloaded opacity tables (scripts/download_opacity_data.py)
-src/two_column/opacity_data/
+test/reference/

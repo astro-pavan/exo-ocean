@@ -69,6 +69,9 @@ function settings(ref)
         haskey(physics, k) && (kw[Symbol(k)] = Symbol(physics[k]); push!(used, k))
     end
     haskey(kw, :horizontal_mixing) || (kw[:horizontal_mixing] = :horizontal)    # files from before the option used level diffusion
+    for k in (:tke_advection, :tke_gm_redi)
+        haskey(kw, k) || (kw[k] = true)    # files from before the options transported TKE like T
+    end
     if get(physics, "function_wind", false)
         kw[:surface_pressure] = physics["surface_pressure"]
         kw[:air_molar_mass] = physics["air_molar_mass"]

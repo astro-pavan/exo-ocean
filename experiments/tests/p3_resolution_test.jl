@@ -5,9 +5,13 @@
 #   0.5deg   10 yr at ΔT = 1, 10, 30 K: convergence against 1°, and the first run of P3 past 1.45 yr at this resolution
 #   0.25deg  5 yr at ΔT = 1 K, the case most likely to need it
 # Estimated on the RTX 2000 alone: spin-ups 3–6 h each, 1° ~7.5 h in all, 0.5° ~43 h in all, 0.25° ~23 h. Rerunning skips finished runs and resumes cut-off ones.
-#   experiments/tests/p3_resolution_test.sh                      launches everything in the background
+#   scripts/launch.sh experiments/tests/p3_resolution_test.jl    launches everything in the background (96 h limit; LIMIT=<duration> overrides it)
 #   julia --project=. -t 4 experiments/tests/p3_resolution_test.jl dT1_ 1.0deg    runs only tests whose names contain all of these
 #   python analysis/p3_resolution_test.py                        summarises the results
+#launch limit 96h
+#launch conflicts fast_rotation_[a-z]*
+#launch size ~10 GB
+#launch warn checkpoints/fastdiag_heat_P3_cap0.5_iteration*.jld2 ΔT = 30 K will spin up from rest first (up to ~6 h more)
 include(joinpath(@__DIR__, "fast_rotation_diagnostics.jl"))
 
 # min(0.5/ω, 0.30/f_wall, 4 h), with ω² = f² + 4c²(1/Δx² + 1/Δy²) at the row next to the wall and c ∝ √ΔT from the res1km runs

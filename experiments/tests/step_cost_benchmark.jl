@@ -18,7 +18,7 @@ const ZONAL = (1.0, 0.5)
 const LOG_DIR = joinpath(REPO_ROOT, "logs")
 
 physics = (; rotational_period = 10, T_day = 30.0, T_night = 0.0, ocean_depth = 1000.0, n_depth = 16, κ_vertical = 1e-4, prandtl = 1,
-           vertical_mixing = :catke, horizontal_mixing = :gm_redi, function_wind = true, surface_pressure = 2)
+           vertical_mixing = :catke, horizontal_mixing = :gm_redi, function_wind = true, surface_pressure = 2, tke_advection = true, tke_gm_redi = true)    # the old defaults
 storage = (; output_interval = nothing, snapshot_interval = nothing, checkpoint_interval = nothing)
 off = (; tke_advection = false, tke_gm_redi = false)
 
@@ -34,12 +34,8 @@ const CASES = [
     ("zonal_f64_tkeoff", ZONAL, off),
     ("zonal_f32_tkeoff", ZONAL, merge((; float_type = Float32), off)),
     ("2deg_f64", 2.0, (;)),
-    ("2deg_f64_upwind3", 2.0, (; advection = :upwind3)),
-    ("2deg_f64_up3mom", 2.0, (; advection = :upwind3_momentum)),
-    ("2deg_f64_up3mom_tkeoff", 2.0, merge((; advection = :upwind3_momentum), off)),
     ("2deg_f64_cap2h", 2.0, (; max_Δt = 2hours)),
     ("2deg_f64_cpu", 2.0, (; use_GPU = false)),
-    ("2deg_f64_up3mom_tkeoff_cpu", 2.0, merge((; advection = :upwind3_momentum, use_GPU = false), off)),
 ]
 
 function run_case(tag, resolution, options; run_minutes = RUN_MINUTES)
@@ -61,8 +57,8 @@ end
 function side_process(tag, threads)
     log = joinpath(LOG_DIR, "step_cost_benchmark_$(tag).log")
     julia = joinpath(Sys.BINDIR, "julia")
-    script = "cd $(REPO_ROOT) && $(julia) --project=. -t $(threads) $(@__FILE__) --side $(tag) 2>&1 | gawk '{ print systime(), \$0; fflush() }' >> $(log)"
-    return run(`sh -c $script`; wait = false)
+    script = "cd $(REPO_ROOT) && $(julia) --project=. -t $(threads) $(@__FILE__) --side $(tag) 2>&1 | while IFS= read -r line; do printf '%(%s)T %s\\n' -1 \"\$line\"; done >> $(log) 2>&1"    # pure bash: no gawk on the RTX box
+    return run(`bash -c $script`; wait = false)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__

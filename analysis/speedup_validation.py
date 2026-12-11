@@ -46,7 +46,7 @@ def state(directory, run):
     with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
         warnings.simplefilter('ignore')
         d = SimulationData(path, time=slice(-3, None))
-        speed, core, width, height, _ = d.jet_properties()
+        speed, core, width, height, _ = d.eastward_jet_properties()
         thermocline, equatorial, deep_T = d.deep_circulation_properties()
     return np.array([speed, width, height, core, thermocline, equatorial, d.volume_mean(d.T), deep_T])
 

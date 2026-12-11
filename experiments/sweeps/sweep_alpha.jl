@@ -1,4 +1,4 @@
-# 432-run sweep of ΔT, rotation period, surface pressure and constant background κ for a 1 km ocean with the closed-form wind (src/ocean/pattern_wind.jl),
+# 432-run sweep of ΔT, rotation period, surface pressure and constant background κ for a 1 km ocean with the closed-form wind (src/ocean/winds/pattern_wind.jl),
 # as a warm-started tree (src/ocean/tree_sweep.jl). Each run spins up at 2° to deep equilibrium from its parent's spin-up (stop test over 20 years, or 10
 # for warm starts with κ ≥ 1e-4), then runs 10 years at the resolution the jet needs. The launcher starts two processes: one walks the tree running
 # spin-ups, the other runs main stages as their spin-ups finish, so the GPU never waits for a spin-up. Every stage runs with ocean_simulation's defaults of

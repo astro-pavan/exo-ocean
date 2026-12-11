@@ -8,9 +8,14 @@
 # 1° and finer runs, <run>_<event>.nc (the fields around the first CFL > 1 and the blow-up, every 5 steps then every step) with <run>_<event>.csv
 # (largest values and where they are, per frame). Nothing in src/ocean changes: the recorder attaches through a more specific add_output_writers! method.
 # Estimated ~19 h on the RTX 2000 alone (±50%), plus the half_ run. Rerunning skips finished runs and resumes cut-off ones.
-#   experiments/tests/fast_rotation_diagnostics.sh               launches everything in the background with a 23.5 h limit
+#   scripts/launch.sh experiments/tests/fast_rotation_diagnostics.jl    launches everything in the background with a 23.5 h limit
 #   julia --project=. -t 4 experiments/tests/fast_rotation_diagnostics.jl heat_P3 blow_P5    runs only tests whose names contain these
 #   python analysis/fast_rotation_diagnostics.py                 summarises the results
+#launch limit 23.5h
+#launch size ~20 GB
+#launch warn checkpoints/res1km_P3_dT30_spinup_iteration*.jld2 its tests will be skipped
+#launch warn checkpoints/res1km_P5_dT30_spinup_iteration*.jld2 its tests will be skipped
+#launch warn checkpoints/res1km_P10_dT30_spinup_iteration*.jld2 its tests will be skipped
 include(joinpath(@__DIR__, "..", "..", "src", "ocean", "simulation_sweep.jl"))
 
 const DIAG_DIR = joinpath(directory, "fastdiag")
@@ -177,7 +182,7 @@ end
 #####
 
 base = (; ocean_depth = 1000.0, T_day = 30.0, T_night = 0.0, n_depth = 16, float_type = Float64, use_GPU = true, vertical_mixing = :catke,
-        horizontal_mixing = :gm_redi, κ_vertical = 1e-4, prandtl = 10, emulator_wind = false)
+        horizontal_mixing = :gm_redi, κ_vertical = 1e-4, prandtl = 1, emulator_wind = false)
 coarse = (; resolution = 2.0, simulation_time = 10 * 365days, output_interval = 5 * 365days, checkpoint_interval = 5 * 365days)
 fine(years) = (; resolution = 1.0, simulation_time = years * 365days, output_interval = 365days, checkpoint_interval = 365days)
 wind = (; emulator_wind = true, surface_pressure = 2)

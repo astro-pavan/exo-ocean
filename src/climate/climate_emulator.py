@@ -1,5 +1,5 @@
 """Invert the CLERO GCM emulator for the tidally locked planet that matches an ocean run's (P_rot, T_day, T_night) at a chosen
-surface pressure P0, and save its near-surface winds and air density for use as ocean wind forcing (src/ocean/emulator_wind.jl).
+surface pressure P0, and save its near-surface winds and air density for use as ocean wind forcing (src/ocean/winds/emulator_wind.jl).
 
 Run with the repo's Python environment (requirements.txt includes `clero`):
     python src/climate/climate_emulator.py solve --P_rot 10 --T_day 30 --T_night 0 --P0 3 --out output/winds/P10_Td30_Tn0_P3.nc
@@ -342,7 +342,7 @@ def emulate_planet(M_star, P_rotation, X_CO2, P_surf, R_p=1, g=9.81, X_CH4=0, fe
     return get_emulator(device).predict({k: v[0] for k, v in inputs.items()})
 
 def save_planet_winds(path, planet, climate, T_day, T_night, tol):
-    """NetCDF read by src/ocean/emulator_wind.jl: (lat, lon) fields, planet parameters and targets as global attributes."""
+    """NetCDF read by src/ocean/winds/emulator_wind.jl: (lat, lon) fields, planet parameters and targets as global attributes."""
     import xarray as xr
     field = lambda data, units, name: (("lat", "lon"), data, {"units": units, "long_name": name})
     ds = xr.Dataset(

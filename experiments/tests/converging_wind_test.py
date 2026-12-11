@@ -1,6 +1,6 @@
 """Does a 1-3 parameter purely converging wind (the axisymmetric χ modes in tidally locked coordinates) give the ocean-relevant stress?
 
-Metrics, over the CLERO sweep planets, using the ocean model's bulk stress (src/ocean/emulator_wind.jl: Large & Yeager C_D at the
+Metrics, over the CLERO sweep planets, using the ocean model's bulk stress (src/ocean/winds/bulk_formula.jl: Large & Yeager C_D at the
 equivalent neutral 10 m wind):
   tau_conv   equatorial (|lat| <= 10°) mean zonal stress towards the substellar point, -τx sign(sin λ): opposes both ocean jets
   tau_prof   RMS error of the equatorial zonal-stress profile τx(λ), relative to its RMS
@@ -24,7 +24,7 @@ from spherical_harmonic_winds import decompose_winds, to_tidally_locked, reconst
 from wind_decomposition_test import emulate_sweep_fields
 
 FIGURE = os.path.join(ROOT, "figures", "converging_wind_test.png")
-RHO_SEAWATER, G, LOWEST_LEVEL, VON_KARMAN = 1026.0, 9.81, 0.925, 0.4  # as in src/ocean (emulator_wind.jl, ocean_sim.jl)
+RHO_SEAWATER, G, LOWEST_LEVEL, VON_KARMAN = 1026.0, 9.81, 0.925, 0.4  # as in src/ocean (winds/bulk_formula.jl, constants.jl)
 EQ_LAT, OCEAN_LAT = 10.0, 80.0
 CATEGORICAL = ("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300")  # as in src/climate/wind_scaling.py
 

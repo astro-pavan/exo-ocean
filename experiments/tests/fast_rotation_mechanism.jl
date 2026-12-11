@@ -7,9 +7,17 @@
 #   wind_*             repeats the control and the likely cap with the 2 bar emulator
 #   blow_*             1° runs: a noise-free donor, P5, and a shorter Δt, ±75° wall and convective adjustment as possible fixes
 # Estimated ~16.5 h on the RTX 2000 alone, with 1° rates uncertain. Rerunning skips finished runs and resumes cut-off ones.
-#   experiments/tests/fast_rotation_mechanism.sh                 launches everything in the background with a 17.75 h limit
+#   scripts/launch.sh experiments/tests/fast_rotation_mechanism.jl    launches everything in the background with a 17.75 h limit
 #   julia --project=. -t 4 experiments/tests/fast_rotation_mechanism.jl probe chi    runs only tests whose names contain these
 #   python analysis/fast_rotation_diagnostics.py                 summarises the results
+#launch limit 17.75h
+#launch conflicts fast_rotation_diagnostics
+#launch emulator optional
+#launch size ~10 GB
+#launch warn checkpoints/res1km_P3_dT30_spinup_iteration*.jld2 tests starting from it will be skipped
+#launch warn checkpoints/res1km_P5_dT30_spinup_iteration*.jld2 tests starting from it will be skipped
+#launch warn checkpoints/res1km_P10_dT30_spinup_iteration*.jld2 tests starting from it will be skipped
+#launch warn checkpoints/fastdiag_heat_P3_cap0.5_iteration*.jld2 tests starting from it will be skipped
 include(joinpath(@__DIR__, "fast_rotation_diagnostics.jl"))
 
 const PROBE_LATS = (-75, -45, -15, 15, 45, 75)

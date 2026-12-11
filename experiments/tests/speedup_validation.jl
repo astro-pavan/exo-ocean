@@ -4,7 +4,7 @@
 #   main_P3    5 yr at 1° × 0.5°, the fastest-rotating case: control; TKE transport off
 #   spinup     20 yr at 2° from the P = 10 d spin-up, as a tree edge: κ = 1e-5 with WENO, upwind-3 momentum, + TKE transport off;
 #              κ = 1e-2 with explicit (Δt cap 0.91 h) and implicit (4 h) background vertical diffusion
-#   float32    Float32 main stages with the WENO fix (float32_weno_fix.jl, simulation_speedups.md §12.6) against the Float64 runs with the same settings,
+#   float32    Float32 main stages with the WENO fix (advection_schemes in src/ocean/ocean_sim.jl, simulation_speedups.md §12.6) against the Float64 runs with the same settings,
 #              plus Float32 runs from rest and at the sweep's corners (stability only), and a Float32 2° spin-up (does the deep drift stall?)
 # Estimated on the RTX 2000: spin-ups ~1–3 h each, main_P10 ~9–10 h, main_P3 ~4–5 h, spinup ~5 h; ~22 h in all. Rerunning skips finished runs.
 #   scripts/launch.sh experiments/tests/speedup_validation.jl                 runs everything
@@ -17,10 +17,9 @@
 #launch size ~5 GB
 #launch conflicts single_depth_sweep_[a-z_]*|step_cost_benchmark
 include(joinpath(@__DIR__, "..", "..", "src", "ocean", "simulation_sweep.jl"))
-include(joinpath(@__DIR__, "float32_weno_fix.jl"))    # rescaled WENO divergence smoothness for Float32 models
 
 physics = (; T_day = 30.0, T_night = 0.0, ocean_depth = 1000.0, n_depth = 16, κ_vertical = 1e-4, prandtl = 1, float_type = Float64, use_GPU = true,
-           vertical_mixing = :catke, horizontal_mixing = :gm_redi, function_wind = true, surface_pressure = 4)
+           vertical_mixing = :catke, horizontal_mixing = :gm_redi, function_wind = true, surface_pressure = 4, tke_advection = true, tke_gm_redi = true)    # the old defaults
 output = (; output_interval = 365days, snapshot_interval = 36.5days, save_last = 3 * 365days, checkpoint_interval = 365days)
 off = (; tke_advection = false, tke_gm_redi = false)
 f32 = (; float_type = Float32)
@@ -34,8 +33,6 @@ const TESTS = [
     ("main_P10_tkeoff", 10, 1.0, 10, off, donor(10), 6),
     ("main_P10_tkeoff_cfl0.3", 10, 1.0, 10, merge(off, (; cfl = 0.3)), donor(10), 6),
     ("spinup_kv1e-5_weno", 10, 2.0, 20, (; κ_vertical = 1e-5), donor(10), 3),
-    ("spinup_kv1e-5_up3mom", 10, 2.0, 20, (; κ_vertical = 1e-5, advection = :upwind3_momentum), donor(10), 3),
-    ("spinup_kv1e-5_up3mom_tkeoff", 10, 2.0, 20, merge(off, (; κ_vertical = 1e-5, advection = :upwind3_momentum)), donor(10), 3),
     ("spinup_kv1e-2_explicit", 10, 2.0, 20, (; κ_vertical = 1e-2), donor(10), 4),
     ("spinup_kv1e-2_implicit", 10, 2.0, 20, (; κ_vertical = 1e-2, implicit_vertical_diffusion = true), donor(10), 3),
     ("main_P3_control", 3, (1.0, 0.5), 5, (;), donor(3), 6),

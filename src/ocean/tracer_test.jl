@@ -5,49 +5,6 @@ isdefined(@__MODULE__, :ocean_simulation) || include("ocean_sim.jl")
 using Oceananigans.AbstractOperations: Integral, ∂z
 using Oceananigans.Operators: Vᶜᶜᶜ, Azᶜᶜᶜ
 
-# Wind file of a run, also when it was recorded on another machine
-resolve_wind_file(path) = isfile(path) ? path : joinpath(directory, "winds", basename(path))
-
-# The run's model rebuilt from its parameter file, with passive tracers `extra` added
-function rebuild_model(p, extra; use_GPU = true)
-    planet, physics, time = p["planet"], p["physics"], p["time"]
-    g = donor_grid(p)
-    get(physics, "wind_field", "nothing") == "nothing" || error("$(p["run"]["name"]) used a custom wind_field, which isn't recorded")
-    arch = select_architecture(use_GPU)
-    momentum, tracers_adv = WENOVectorInvariant(order = 5), WENO(order = 5)
-    closure = ocean_closure(; κ_horizontal = physics["κ_horizontal"], κ_vertical = physics["κ_vertical"], prandtl = run_prandtl(p),
-                            vertical_mixing = run_vertical_mixing(p), horizontal_mixing = run_horizontal_mixing(p))
-    halo = something(g.halo, required_halo(momentum, tracers_adv, closure, g.max_lat))
-    grid = ocean_grid(arch; g.n_lon, g.n_lat, g.n_depth, g.ocean_depth, planet_radius = planet["planet_radius"], halo, g.float_type,
-                      r = g.vertical_stretching, max_lat = g.max_lat)
-    tidal = run_tidal_parameters(p)
-    tidal_κ = isnothing(tidal) ? nothing : Field{Center, Center, Face}(grid)
-    isnothing(tidal) || (closure = ocean_closure(; κ_horizontal = physics["κ_horizontal"], κ_vertical = physics["κ_vertical"], prandtl = run_prandtl(p),
-                                                 vertical_mixing = run_vertical_mixing(p), horizontal_mixing = run_horizontal_mixing(p), tidal = (; κ = tidal_κ, tidal.prandtl)))
-
-    P_rot = planet["rotational_period"]
-    s_w = get(physics, "wind_current_coupling", 1.0)
-    scale = get(physics, "wind_stress_scale", 1.0)
-    wind_file = physics["emulator_wind"] ? resolve_wind_file(physics["wind_file"]) : nothing
-    wind_stress = isnothing(wind_file) ? nothing :
-                  s_w == 1 ? emulator_wind_stress(wind_file, grid; P_rot, scale) : emulator_current_feedback(wind_file, grid, s_w; P_rot, scale)
-    u_bcs, v_bcs = velocity_boundary_conditions(nothing, wind_stress)
-    relaxation = (; T_day = planet["T_day"], T_night = planet["T_night"], W = physics["heat_exchange_coefficient"] / (rho_seawater * cp_seawater))
-    T_bcs = FieldBoundaryConditions(top = FluxBoundaryCondition(surface_relaxation, discrete_form = true, parameters = relaxation))
-
-    salinity = physics["salinity"] == "nothing" ? nothing : physics["salinity"]
-    eos = LinearEquationOfState(thermal_expansion = 2e-4, haline_contraction = 0.0)
-    buoyancy = isnothing(salinity) ? SeawaterBuoyancy(equation_of_state = eos, constant_salinity = 35.0) : SeawaterBuoyancy(equation_of_state = eos)
-    max_Δt = time["max_Δt"]
-    rotation_rate = P_rot == 0 ? 0 : omega_Earth / P_rot
-    model = HydrostaticFreeSurfaceModel(grid; momentum_advection = momentum, tracer_advection = tracers_adv,
-                                        coriolis = HydrostaticSphericalCoriolis(; rotation_rate), buoyancy,
-                                        tracers = ((isnothing(salinity) ? (:T,) : (:T, :S))..., extra...), closure,
-                                        free_surface = SplitExplicitFreeSurface(grid; cfl = 0.7, fixed_Δt = max_Δt),
-                                        boundary_conditions = (; u = u_bcs, v = v_bcs, T = T_bcs))
-    return model, relaxation, isnothing(salinity), tidal, tidal_κ
-end
-
 # Sorted (Walin) reference profile of T: T at reference depth z* and z* of a temperature, z* = −H + V(T' < T) / A
 function reference_profile(T, grid)
     cpu = on_architecture(CPU(), grid)
@@ -70,7 +27,7 @@ function robust_moments(c, T, Tz², V)
     Ts, F = vec(T)[order], cumsum(w[order]) ./ sum(w)
     function q(f)
         i = clamp(searchsortedfirst(F, f), 2, length(Ts))
-        return Ts[i-1] + (Ts[i] - Ts[i-1]) * (f - F[i-1]) / max(F[i] - F[i-1], eps())
+        return Ts[i - 1] + (Ts[i] - Ts[i - 1]) * (f - F[i - 1]) / max(F[i] - F[i - 1], eps())
     end
     q16, q84 = q(0.16), q(0.84)
     core = q16 .<= vec(T) .<= q84
@@ -78,7 +35,9 @@ function robust_moments(c, T, Tz², V)
 end
 
 # Cell thickness at depth z
-cell_thickness(grid, z) = (zf = Array(znodes(on_architecture(CPU(), grid), Face())); k = clamp(searchsortedlast(zf, z), 1, length(zf) - 1); zf[k+1] - zf[k])
+function cell_thickness(grid, z)
+    (zf = Array(znodes(on_architecture(CPU(), grid), Face())); k = clamp(searchsortedlast(zf, z), 1, length(zf) - 1); zf[k + 1] - zf[k])
+end
 
 """
     tracer_release(run; release_depths = (-150.0, -300.0, -600.0), years = 1, σ_z = nothing, latitudes = (-90, 90), use_GPU = true,
@@ -98,24 +57,25 @@ surface water, where heating rather than mixing changes T. `kappa_reference` (re
 and `kappa_local` (tracer-weighted ∂T/∂z) use the variance and are kept for comparison. All three are written to `<name>_kappa.toml` and returned.
 """
 function tracer_release(run; release_depths = (-150.0, -300.0, -600.0), years = 1, σ_z = nothing, latitudes = (-90, 90), use_GPU = true,
-                        diagnostic_interval = 5days, output_interval = 0.5 * 365days, skip = 0.25 * 365days, fit_end = 365days,
-                        surface_depth = 60.0, name = "$(run)_tracers")
+        diagnostic_interval = 5days, output_interval = 0.5 * 365days, skip = 0.25 * 365days, fit_end = 365days,
+        surface_depth = 60.0, name = "$(run)_tracers")
     p = read_parameters(run)
     blew_up(run) && error("$(run) blew up (NaN)")
-    is_finished(run) && p["finished"]["stopped_by"] == "equilibrium" || @warn "$(run) didn't stop at deep equilibrium; κ may include its drift"
+    is_finished(run) && p["finished"]["stopped_by"] == "equilibrium" ||
+        @warn "$(run) didn't stop at deep equilibrium; κ may include its drift"
     tracer_names = Tuple(Symbol("c$(n)") for n in eachindex(release_depths))
-    model, relaxation, no_salinity, tidal, tidal_κ = rebuild_model(p, tracer_names; use_GPU)
+    settings = merge(settings_from_parameters(p), (; use_GPU))
+    (; model, relaxation, tidal_κ) = build_model(settings; extra_tracers = tracer_names)
     grid = model.grid
 
-    max_Δt = p["time"]["max_Δt"]
-    simulation = Simulation(model, Δt = 2minutes, stop_time = years * 365days)
+    simulation = Simulation(model, Δt = INITIAL_Δt, stop_time = years * 365days)
     checkpoint = latest_checkpoint(run)
     @info "Tracer release in $(run) from $(checkpoint)"
-    restore_checkpoint!(simulation, checkpoint; drop = no_salinity ? (:S,) : (), reset_clock = false)
+    restore_checkpoint!(simulation, checkpoint; drop = no_salinity(settings), reset_clock = false)
     simulation.model.clock.time = 0
     simulation.model.clock.iteration = 0    # the tracers' first step is forward Euler
-    simulation.Δt = min(simulation.Δt, max_Δt)
-    isnothing(tidal) || add_tidal_κ_callback!(simulation, tidal, tidal_κ)
+    simulation.Δt = min(simulation.Δt, settings.max_Δt)
+    isnothing(settings.tidal) || add_tidal_κ_callback!(simulation, settings.tidal, tidal_κ)
 
     # Tracers released on isotherms, away from their outcrops
     T = Array(interior(model.tracers.T))
@@ -161,18 +121,19 @@ function tracer_release(run; release_depths = (-150.0, -300.0, -600.0), years = 
     end
 
     simulation.callbacks[:moments] = Callback(record, TimeInterval(diagnostic_interval))
-    simulation.callbacks[:progress] = Callback(progress_callback(model, surface_heat_flux(model, relaxation), nothing), IterationInterval(100))
-    simulation.callbacks[:wizard] = Callback(TimeStepWizard(; cfl = p["time"]["cfl"], max_change = 1.05, max_Δt), IterationInterval(10))
+    add_progress_callbacks!(simulation, relaxation; settings.cfl, settings.max_Δt)
     outputs = (; T = Tf, (n => model.tracers[n] for n in tracer_names)...)
     simulation.output_writers[:tracers] = NetCDFWriter(model, outputs; filename = joinpath(directory, "$(name).nc"),
-                                                       schedule = TimeInterval(output_interval), overwrite_existing = true)
+        schedule = TimeInterval(output_interval), overwrite_existing = true)
     record(simulation)
     run!(simulation)
     record(simulation)
     t_end = simulation.model.clock.time
     (isfinite(t_end) && !hasnan(model.tracers.T)) || error("tracer release in $(run) blew up (NaN) at $(prettytime(t_end))")
 
-    header = ["t"; [string(n, "_", q) for n in tracer_names for q in ("M", "Tmean", "varT", "Tz2", "surface_share", "Tmedian", "halfwidth", "Tz2_core")]]
+    header = ["t";
+              [string(n, "_", q) for n in tracer_names
+               for q in ("M", "Tmean", "varT", "Tz2", "surface_share", "Tmedian", "halfwidth", "Tz2_core")]]
     open(joinpath(directory, "$(name)_moments.csv"), "w") do io
         println(io, join(header, ","))
         foreach(r -> println(io, join(r, ",")), rows)
@@ -181,7 +142,8 @@ function tracer_release(run; release_depths = (-150.0, -300.0, -600.0), years = 
     # κ from the least-squares growth rates between `skip` and `fit_end`
     t = getindex.(rows, 1)
     fit = skip .<= t .<= fit_end
-    count(fit) >= 3 || error("fewer than 3 diagnostics between skip = $(prettytime(skip)) and fit_end = $(prettytime(fit_end)); run longer or record more often")
+    count(fit) >= 3 ||
+        error("fewer than 3 diagnostics between skip = $(prettytime(skip)) and fit_end = $(prettytime(fit_end)); run longer or record more often")
     slope(y) = (x = t[fit]; sum((x .- mean(x)) .* (y[fit] .- mean(y[fit]))) / sum((x .- mean(x)) .^ 2))
     results = map(enumerate(releases)) do (n, r)
         col(q) = getindex.(rows, 1 + 8(n - 1) + q)
@@ -193,12 +155,14 @@ function tracer_release(run; release_depths = (-150.0, -300.0, -600.0), years = 
         surface_share = col(5)[findlast(fit)]
         @info "Tracer c$(n) (T* = $(round(r.T★, sigdigits = 4)) °C, now z* = $(round(z̄, digits = 1)) m): κ = $(round(κ_robust, sigdigits = 3)) m²/s (robust); " *
               "from the variance $(round(κ_ref, sigdigits = 3)) (reference dT/dz*), $(round(κ_local, sigdigits = 3)) (tracer-weighted ∂T/∂z); $(round(100 * surface_share, sigdigits = 2))% of the tracer in the top $(surface_depth) m at fit_end"
-        Dict{String, Any}("release_depth" => r.z, "T_release" => r.T★, "sigma_T" => r.σ_T, "sigma_z" => r.σ_z, "T_mean" => mean(col(2)[fit]), "T_median" => mean(col(6)[fit]), "z_star" => z̄,
-                          "dvarT_dt" => rate, "dTdz_reference" => G_ref, "kappa_robust" => κ_robust, "kappa_reference" => κ_ref, "kappa_local" => κ_local,
-                          "mass_change" => col(1)[end] / col(1)[1] - 1, "surface_share_at_fit_end" => surface_share)
+        Dict{String, Any}("release_depth" => r.z, "T_release" => r.T★, "sigma_T" => r.σ_T, "sigma_z" => r.σ_z,
+            "T_mean" => mean(col(2)[fit]), "T_median" => mean(col(6)[fit]), "z_star" => z̄,
+            "dvarT_dt" => rate, "dTdz_reference" => G_ref, "kappa_robust" => κ_robust, "kappa_reference" => κ_ref, "kappa_local" => κ_local,
+            "mass_change" => col(1)[end] / col(1)[1] - 1, "surface_share_at_fit_end" => surface_share)
     end
-    out = Dict{String, Any}("run" => run, "checkpoint" => checkpoint, "years" => years, "skip" => skip, "fit_end" => fit_end, "surface_depth" => surface_depth, "latitudes" => collect(latitudes),
-                            "tracers" => Dict("c$(n)" => r for (n, r) in enumerate(results)))
+    out = Dict{String, Any}("run" => run, "checkpoint" => checkpoint, "years" => years, "skip" => skip,
+        "fit_end" => fit_end, "surface_depth" => surface_depth, "latitudes" => collect(latitudes),
+        "tracers" => Dict("c$(n)" => r for (n, r) in enumerate(results)))
     open(io -> TOML.print(io, out; sorted = true), joinpath(directory, "$(name)_kappa.toml"), "w")
     return out
 end

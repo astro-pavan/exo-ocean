@@ -43,6 +43,17 @@ function pattern_wind(ΔT, P0, P_rot; FT = Float64)
         3.396385 + 2.885027ℓ - 4.17552r)
 end
 
+"""
+    inflow_wind(ΔT, P0, P_rot; FT = Float64)
+
+As `pattern_wind`, but with only the two terms along the direction to the substellar point: the core and the cos 2α inflow. At fast rotation and
+small `ΔT` the cos 2α term is strong enough to turn the wind into a weak outflow at high latitudes.
+"""
+function inflow_wind(ΔT, P0, P_rot; FT = Float64)
+    wind = pattern_wind(ΔT, P0, P_rot; FT)
+    return PatternWind{FT}(wind.U_c, wind.a_c, wind.U_a, 0, 0, 0)
+end
+
 @inline pattern_jet(lat, centre, width) = exp(-(abs(lat) - centre)^2 / (2 * width^2))
 
 @inline function (w::PatternWind{FT})(lon, lat, t = zero(FT)) where {FT}
@@ -63,31 +74,33 @@ end
 end
 
 """
-    pattern_wind_stress(T_day, T_night, P0, P_rot, grid; scale = 1, coupling = 1, molar_mass = N2_MOLAR_MASS)
+    pattern_wind_stress(T_day, T_night, P0, P_rot, grid; scale = 1, coupling = 1, molar_mass = N2_MOLAR_MASS, inflow_only = false)
 
 Surface forcing from the function wind for `ocean_simulation(...; function_wind = true)`, with `T_day`, `T_night` in °C, `P0` in bar and
-`P_rot` in days, as `bulk_wind_forcing`. `molar_mass` (kg/mol) sets the air density.
+`P_rot` in days, as `bulk_wind_forcing`. `molar_mass` (kg/mol) sets the air density. `inflow_only` uses `inflow_wind`.
 """
-function pattern_wind_stress(T_day, T_night, P0, P_rot, grid; scale = 1, coupling = 1, molar_mass = N2_MOLAR_MASS)
-    wind = pattern_wind(T_day - T_night, P0, P_rot)
+function pattern_wind_stress(T_day, T_night, P0, P_rot, grid; scale = 1, coupling = 1, molar_mass = N2_MOLAR_MASS, inflow_only = false)
+    wind = (inflow_only ? inflow_wind : pattern_wind)(T_day - T_night, P0, P_rot)
     ρ = ideal_gas_air_density(P0, T_day, T_night; molar_mass)
     z = lowest_level_height(P0, ρ, g_Earth)
 
     winds = wind_at_velocity_points((λ, φ) -> (neutral_10m_wind(wind(λ, φ)..., z)..., ρ), grid)
     forcing, max_stress = bulk_wind_forcing(winds, grid; scale, coupling)
-    @info "Function wind stress (P_rot = $(P_rot) d, P0 = $(P0) bar, ΔT = $(T_day - T_night) K, ρ_air = $(round(ρ, sigdigits=3)) kg/m³): " *
+    @info "$(inflow_only ? "Inflow-only function" : "Function") wind stress " *
+          "(P_rot = $(P_rot) d, P0 = $(P0) bar, ΔT = $(T_day - T_night) K, ρ_air = $(round(ρ, sigdigits=3)) kg/m³): " *
           "max |τ| = $(round(max_stress, sigdigits=3)) N/m² at rest, from winds at $(round(Int, z)) m reduced to 10 m"
     return forcing
 end
 
 """
-    pattern_wind_attributes(P0, T_day, T_night, scale, coupling; molar_mass = N2_MOLAR_MASS)
+    pattern_wind_attributes(P0, T_day, T_night, scale, coupling; molar_mass = N2_MOLAR_MASS, inflow_only = false)
 
 Function-wind provenance for the ocean output's global attributes.
 """
-function pattern_wind_attributes(P0, T_day, T_night, scale, coupling; molar_mass = N2_MOLAR_MASS)
+function pattern_wind_attributes(P0, T_day, T_night, scale, coupling; molar_mass = N2_MOLAR_MASS, inflow_only = false)
     ρ = ideal_gas_air_density(P0, T_day, T_night; molar_mass)
-    return Dict("wind_source" => "function B, docs/wind_parameterisation.md section 12", "surface_pressure_bar" => Float64(P0),
+    source = "function B, docs/wind_parameterisation.md section 12" * (inflow_only ? ", e_in terms only" : "")
+    return Dict("wind_source" => source, "surface_pressure_bar" => Float64(P0),
         "air_molar_mass_kg_mol" => Float64(molar_mass), "air_density_kg_m3" => Float64(ρ),
         "wind_stress_scale" => Float64(scale), "wind_current_coupling" => Float64(coupling))
 end

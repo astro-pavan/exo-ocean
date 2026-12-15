@@ -93,6 +93,7 @@ Keywords:
 - `function_wind`: force with the closed-form wind in `winds/pattern_wind.jl` instead of the emulator, at surface pressure `surface_pressure` (bar). It needs no planet
   solution, uses an ideal-gas air density and the same bulk stress as `emulator_wind`; `wind_stress_scale` and `wind_current_coupling` apply as for the emulator.
   `air_molar_mass` (kg/mol, default N₂) sets that density; pure N₂ underestimates it for CO₂-rich atmospheres.
+- `wind_inflow_only`: with `function_wind`, keep only its terms along the direction to the substellar point (`inflow_wind`), without the tangential flow and jets.
 - `wind_current_coupling`: s_w, how far the emulator's wind follows the ocean surface current (Renault et al. 2016, JPO 46, 1685, eq. 19;
   2020, JAMES 12, e2019MS001715). The stress uses the wind relative to (1 − s_w) × the top-cell current: 1 (default) ignores the
   current (absolute wind), 0 uses the full relative wind, and 0.3 is Renault et al. (2020)'s global mean for a forced ocean.
@@ -125,7 +126,7 @@ function ocean_simulation(simulation_name, rotational_period, ocean_depth, plane
         tidal_eccentricity = nothing, tidal_Q = 84, tidal_fraction = 0.3, tidal_z_p = 500, tidal_Γ = :constant, tidal_prandtl = 1,
         tidal_κ_max = 0.1,
         wind_field = nothing, salinity = nothing,
-        emulator_wind = false, function_wind = false, surface_pressure = nothing, wind_stress_scale = 1.0,
+        emulator_wind = false, function_wind = false, wind_inflow_only = false, surface_pressure = nothing, wind_stress_scale = 1.0,
         wind_current_coupling = 1.0, air_molar_mass = N2_MOLAR_MASS,
         emulator_climate = nothing, cfl = 0.2, max_Δt = nothing, free_surface_cfl = 0.7,
         restart = nothing, resume = false, warm_start = nothing, initial_snapshot = nothing,
@@ -310,6 +311,7 @@ function parameter_record(s; halo, arch, regrid)
         wind_field = isnothing(s.wind_field) ? nothing : "custom function", s.emulator_wind, s.function_wind, s.surface_pressure,
         s.wind_file, s.wind_stress_scale, s.wind_current_coupling, air_molar_mass = s.function_wind ? s.air_molar_mass : nothing,
         emulator_climate = isnothing(s.emulator_climate) ? nothing : collect(Float64, s.emulator_climate))
+    s.wind_inflow_only && (physics = merge(physics, (; s.wind_inflow_only)))
     time = (; s.simulation_time, s.cfl, s.max_Δt, s.free_surface_cfl, s.equilibrium_tol, s.equilibrium_window, s.output_interval,
         s.snapshot_interval, s.checkpoint_interval, s.save_last, s.keep_checkpoints, s.compress_output)
     warm_start = (; donor = s.warm_start, regridded = regrid, s.initial_snapshot,

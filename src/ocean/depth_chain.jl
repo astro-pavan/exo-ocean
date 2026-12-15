@@ -4,7 +4,7 @@ include("tree_sweep.jl")
 const CHAIN_GRID_KEYS = ("resolution", "n_depth", "max_lat", "vertical_stretching", "use_GPU")
 const CHAIN_PHYSICS_KEYS = ("κ_horizontal", "κ_vertical", "prandtl", "tke_advection", "tke_gm_redi", "implicit_vertical_diffusion", "tidal_eccentricity",
                             "tidal_Q", "tidal_fraction", "tidal_z_p", "tidal_prandtl", "tidal_κ_max", "emulator_wind", "function_wind", "surface_pressure",
-                            "wind_stress_scale", "wind_current_coupling", "air_molar_mass", "emulator_climate")
+                            "wind_inflow_only", "wind_stress_scale", "wind_current_coupling", "air_molar_mass", "emulator_climate")
 const CHAIN_SYMBOL_KEYS = ("vertical_mixing", "horizontal_mixing", "tidal_Γ")
 const CHAIN_TIME_KEYS = ("cfl", "max_Δt", "free_surface_cfl", "equilibrium_tol", "equilibrium_window", "output_interval", "snapshot_interval",
                          "checkpoint_interval", "save_last", "keep_checkpoints", "compress_output")

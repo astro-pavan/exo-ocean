@@ -22,6 +22,9 @@ function check_wind_options(s)
     end
 
     s.wind_inflow_only && !s.function_wind && error("wind_inflow_only needs function_wind = true")
+    s.added_zonal_wind == 0 || s.function_wind || error("added_zonal_wind needs function_wind = true")
+    haskey(ZONAL_WIND_SHAPES, s.added_zonal_shape) ||
+        error("added_zonal_shape must be one of $(keys(ZONAL_WIND_SHAPES)), got $(repr(s.added_zonal_shape))")
     s.wind_current_coupling == 1 || s.emulator_wind || s.function_wind ||
         error("wind_current_coupling needs emulator_wind or function_wind")
     return nothing
@@ -47,7 +50,8 @@ or `nothing` for none or a prescribed `wind_field`.
 function wind_stress_forcing(s, grid)
     if s.function_wind
         return pattern_wind_stress(s.T_day, s.T_night, s.surface_pressure, s.rotational_period, grid; scale = s.wind_stress_scale,
-            coupling = s.wind_current_coupling, molar_mass = s.air_molar_mass, inflow_only = s.wind_inflow_only)
+            coupling = s.wind_current_coupling, molar_mass = s.air_molar_mass, inflow_only = s.wind_inflow_only,
+            zonal_wind = s.added_zonal_wind, zonal_shape = s.added_zonal_shape)
     end
     isnothing(s.wind_file) && return nothing
     return emulator_wind_stress(s.wind_file, grid; P_rot = s.rotational_period, scale = s.wind_stress_scale,
@@ -62,7 +66,8 @@ Provenance of the run's wind for the NetCDF global attributes; empty without the
 function wind_attributes(s)
     if s.function_wind
         return pattern_wind_attributes(s.surface_pressure, s.T_day, s.T_night, s.wind_stress_scale, s.wind_current_coupling;
-            molar_mass = s.air_molar_mass, inflow_only = s.wind_inflow_only)
+            molar_mass = s.air_molar_mass, inflow_only = s.wind_inflow_only, zonal_wind = s.added_zonal_wind,
+            zonal_shape = s.added_zonal_shape)
     end
     isnothing(s.wind_file) && return Dict()
     return emulator_attributes(s.wind_file, s.wind_stress_scale, s.wind_current_coupling)

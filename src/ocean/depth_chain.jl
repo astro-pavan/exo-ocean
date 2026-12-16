@@ -4,8 +4,8 @@ include("tree_sweep.jl")
 const CHAIN_GRID_KEYS = ("resolution", "n_depth", "max_lat", "vertical_stretching", "use_GPU")
 const CHAIN_PHYSICS_KEYS = ("κ_horizontal", "κ_vertical", "prandtl", "tke_advection", "tke_gm_redi", "implicit_vertical_diffusion", "tidal_eccentricity",
                             "tidal_Q", "tidal_fraction", "tidal_z_p", "tidal_prandtl", "tidal_κ_max", "emulator_wind", "function_wind", "surface_pressure",
-                            "wind_inflow_only", "wind_stress_scale", "wind_current_coupling", "air_molar_mass", "emulator_climate")
-const CHAIN_SYMBOL_KEYS = ("vertical_mixing", "horizontal_mixing", "tidal_Γ")
+                            "wind_inflow_only", "added_zonal_wind", "wind_stress_scale", "wind_current_coupling", "air_molar_mass", "emulator_climate")
+const CHAIN_SYMBOL_KEYS = ("vertical_mixing", "horizontal_mixing", "tidal_Γ", "added_zonal_shape")
 const CHAIN_TIME_KEYS = ("cfl", "max_Δt", "free_surface_cfl", "equilibrium_tol", "equilibrium_window", "output_interval", "snapshot_interval",
                          "checkpoint_interval", "save_last", "keep_checkpoints", "compress_output")
 const CHAIN_OLD_DEFAULTS = Dict("tke_advection" => true, "tke_gm_redi" => true, "horizontal_mixing" => "horizontal")    # files from before these options
@@ -38,6 +38,8 @@ function run_params(name)
     return (; name, rotational_period = planet["rotational_period"], ocean_depth = planet["ocean_depth"], T_day = planet["T_day"],
             T_night = planet["T_night"], planet_radius = planet["planet_radius"], simulation_time = time["simulation_time"], kw...)
 end
+
+spin_up_overrides(p) = NamedTuple(k => p[k] for k in SPIN_UP_OVERRIDES if haskey(p, k))    # a spin-up's own settings from its `run_params`
 
 # Levels with the same top cell as `p` (same stretching) at depth D; a 1 km, 16-level grid gives 20, 23 and 27 levels at 2, 4 and 8 km
 function levels_for(D, p)
@@ -79,7 +81,7 @@ function depth_chain(previous, depths; name = D -> "$(previous)_D$(round(Int, D)
     function settings(D)
         n_depth = keep_top_cell ? levels_for(D, main0) : main0.n_depth
         main = merge(SWEEP_STORAGE, main0, (; name = name(D), ocean_depth = D, n_depth))
-        spin_up = NamedTuple(k => spin0[k] for k in SPIN_UP_OVERRIDES if haskey(spin0, k))
+        spin_up = spin_up_overrides(spin0)
         if fixed_flux_limit && !isnothing(get(spin_up, :equilibrium_tol, nothing))
             spin_up = merge(spin_up, (; equilibrium_tol = spin_up.equilibrium_tol * D0 / D))
         end

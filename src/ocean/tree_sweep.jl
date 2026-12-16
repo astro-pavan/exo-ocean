@@ -78,11 +78,23 @@ function tree_sweep(base; prefix = "tree", point_settings = Returns((;)), spin_u
         params = merge(SWEEP_STORAGE, base, node.point, point_settings(node.point), (; name = node.name))
         minimum(get(params, :resolution, 1.0)) < 1 && !haskey(params, :save_last) && (params = merge(params, (; save_last = HIGH_RES_SAVE_LAST)))
         simulation(params, spin_up(node.point, !isnothing(parent_spin_up)), parent_spin_up; spin_up_name, stages = which)
-        return :main in which ? run_status(node.name, spin_up_name) : blew_up(spin_up_name) ? "spin-up blew up" : is_finished(spin_up_name) ? "spin-up ok" : "spin-up unfinished"
     end
+    return run_plan(plan, run_point; prefix, stages)
+end
+
+"""
+    run_plan(plan, run_node; prefix, stages = :all)
+
+Run `run_node(node, which)`, with `which` the stages to run, for each node (`name`, `parent`) of `plan`, parents first, as `tree_sweep` does for its tree.
+`parent` is the name of the run in `plan` whose spin-up must finish first, or `nothing`. `prefix` names the file that tells the main-stage worker
+that no more spin-ups are coming. Returns each run's name and status.
+"""
+function run_plan(plan, run_node; prefix, stages = :all)
     function attempt(node, which)
+        spin_up_name = node.name * "_spinup"
         try
-            run_point(node, which)
+            run_node(node, which)
+            return :main in which ? run_status(node.name, spin_up_name) : blew_up(spin_up_name) ? "spin-up blew up" : is_finished(spin_up_name) ? "spin-up ok" : "spin-up unfinished"
         catch err
             @error "Run $(node.name) failed" exception = (err, catch_backtrace())
             "error"
@@ -96,7 +108,7 @@ function tree_sweep(base; prefix = "tree", point_settings = Returns((;)), spin_u
     which = stages == :all ? (:spin_up, :main) : (:spin_up,)
     for (i, node) in enumerate(plan)
         parent_spin_up = isnothing(node.parent) ? nothing : node.parent * "_spinup"
-        @info "Tree sweep: run $(i) of $(length(plan)), $(node.name), warm start $(something(parent_spin_up, "from rest"))"
+        @info "Sweep: run $(i) of $(length(plan)), $(node.name), after $(something(parent_spin_up, "no other run"))"
         if !isnothing(parent_spin_up) && !usable_spin_up(parent_spin_up)
             @error "Blocked $(node.name): $(parent_spin_up) has no usable final state"
             push!(statuses, node.name => "blocked by $(node.parent)")

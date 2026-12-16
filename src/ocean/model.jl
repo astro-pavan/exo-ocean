@@ -82,7 +82,8 @@ function settings_from_parameters(p)
         implicit_vertical_diffusion = get(physics, "implicit_vertical_diffusion", false), tidal = run_tidal_parameters(p),
         salinity = toml_nothing(get(physics, "salinity", "nothing")), wind_field = nothing, emulator_wind, wind_file,
         function_wind = get(physics, "function_wind", false), surface_pressure = toml_nothing(get(physics, "surface_pressure", "nothing")),
-        wind_inflow_only = get(physics, "wind_inflow_only", false), wind_stress_scale = get(physics, "wind_stress_scale", 1.0),
+        wind_inflow_only = get(physics, "wind_inflow_only", false), added_zonal_wind = get(physics, "added_zonal_wind", 0.0),
+        added_zonal_shape = Symbol(get(physics, "added_zonal_shape", "balanced")), wind_stress_scale = get(physics, "wind_stress_scale", 1.0),
         wind_current_coupling = get(physics, "wind_current_coupling", 1.0),
         air_molar_mass = something(toml_nothing(get(physics, "air_molar_mass", "nothing")), N2_MOLAR_MASS),
         free_surface_cfl = get(time, "free_surface_cfl", 0.7), max_Δt = time["max_Δt"], cfl = time["cfl"])
